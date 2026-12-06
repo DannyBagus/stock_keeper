@@ -3,7 +3,7 @@ Buchungsvorschlag (Engine v2) nach der Durchlaufkonto-Methode.
 
   A) Umsatzbuchung je Kalendermonat der Zahlungen (Buchungsdatum = Monatsende):
        Haben 3000  Kartenumsatz Laden / Café         (Brutto aus SumUp)
-       Soll  3800  Rückerstattungen Laden / Café
+       Soll  3000  Rückerstattungen Laden / Café (seit 06.12.2026, vorher 3800)
        Soll  6000  SumUp-Gebühren (+ nicht erstattete Refund-Gebühren)
        Soll  1101  Forderung gegenüber SumUp         (= Saldo)
   B) Bankgutschrift (Buchungsdatum = Auszahlungstag), im KLARA-Bankabgleich:
@@ -30,7 +30,7 @@ DEFAULT_ACCOUNTING = {
     'clearing_account': 1101,   # Forderungen gegenüber Payment-Service-Provider
     'bank_account': 1020,
     'revenue_account': 3000,
-    'refund_account': 3800,     # Erlösminderungen
+    'refund_account': 3000,     # Rückerstattungen direkt als Ertragsminderung auf 3000 (Entscheid 06.12.2026, nicht 3800)
     'fee_account': 6000,        # Übriger betrieblicher Aufwand
     'tags': {
         'LADEN': 'Erlös SupportElle',

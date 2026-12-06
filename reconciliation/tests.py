@@ -182,7 +182,7 @@ class MatchingAndBookingTests(TestCase):
         self.assertEqual([b['date'] for b in proposal['bookings']],
                          [date(2026, 7, 31), date(2026, 8, 31)])
         july = proposal['bookings'][0]['lines']
-        self.assertIn({'account': 3800, 'side': 'DR', 'amount': D('64.95')},
+        self.assertIn({'account': 3000, 'side': 'DR', 'amount': D('64.95')},
                       [{k: l[k] for k in ('account', 'side', 'amount')} for l in july])
         for b in proposal['bookings']:
             dr = sum(l['amount'] for l in b['lines'] if l['side'] == 'DR')
