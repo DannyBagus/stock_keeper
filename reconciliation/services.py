@@ -212,3 +212,64 @@ def post_to_klara(payout_pk: int, user) -> list[int]:
         payout.save()
     logger.info("Abgleich #%s in KLARA gebucht: %s (durch %s)", payout.pk, ids, user)
     return ids
+
+
+def reconcile_bank_in_klara(payout_pk: int, user) -> str:
+    """
+    Ordnet die Bankgutschrift einer bereits in KLARA gebuchten Auszahlung im
+    KLARA-Bankabgleich zu (Soll 1020 / Haben 1101, Bankseite setzt KLARA).
+    Gibt die KLARA-Buchungs-ID des Abgleichs zurück.
+    """
+    from .booking import accounting_config, booking_proposal
+    from .klara import (KlaraClient, KlaraError, find_bank_booking_id,
+                        find_payout_bank_transaction)
+
+    if not can_post_to_klara(user):
+        raise KlaraPostingError("Dir fehlt die Berechtigung «SumUp-Abgleich in KLARA buchen».")
+    with transaction.atomic():
+        payout = SumUpPayout.objects.select_for_update().get(pk=payout_pk)
+        if not payout.is_booked_in_klara:
+            raise KlaraPostingError("Erst die Umsatzbuchung in KLARA erfassen.")
+        if payout.klara_bank_booking_id == CLAIM:
+            raise KlaraPostingError("Bankabgleich läuft bereits — bitte Seite neu laden.")
+        if payout.is_bank_reconciled_in_klara:
+            raise KlaraPostingError(
+                f"Bankgutschrift ist bereits abgeglichen (Buchung {payout.klara_bank_booking_id}).")
+        payout.klara_bank_booking_id = CLAIM
+        payout.save(update_fields=['klara_bank_booking_id'])
+
+    def release():
+        SumUpPayout.objects.filter(pk=payout.pk, klara_bank_booking_id=CLAIM).update(
+            klara_bank_booking_id='')
+
+    try:
+        client = KlaraClient()
+        tx = find_payout_bank_transaction(client, payout)
+        if tx is None:
+            raise KlaraError(
+                f"Keine offene KLARA-Bankbewegung über CHF {payout.bank_credit_amount} mit "
+                f"Referenz {payout.sumup_reference} — schon von Hand abgeglichen oder noch nicht "
+                f"von der Bank eingelesen?")
+        cfg_lines = [l for l in booking_proposal(payout)['bank_booking']['lines']
+                     if l['side'] == 'CR']           # Gegenkonto 1101; 1020 setzt KLARA
+        data = client.reconcile_bank_transaction(tx['id'], cfg_lines)
+    except KlaraError as e:
+        release()
+        raise KlaraPostingError(str(e))
+    except Exception:
+        release()
+        raise
+
+    logger.info("KLARA-Bankabgleich #%s (Bankbewegung %s): Antwort %s", payout.pk, tx['id'], data)
+    booking_id = ((data.get('booking') or {}).get('id') or data.get('bookingId') or data.get('id')
+                  if isinstance(data, dict) else None)
+    if not booking_id:   # KLARA liefert die Buchungs-ID nicht immer → im Kontoblatt 1101 suchen
+        try:
+            booking_id = find_bank_booking_id(client, payout,
+                                              accounting_config()['clearing_account'])
+        except KlaraError as e:
+            logger.warning("KLARA-Bankabgleich #%s: Buchungs-ID nicht ermittelt: %s", payout.pk, e)
+    SumUpPayout.objects.filter(pk=payout.pk).update(
+        klara_bank_booking_id=str(booking_id or f"Bankbewegung {tx['id']}"),
+        klara_bank_reconciled_at=timezone.now())
+    return str(booking_id or '')

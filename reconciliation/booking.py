@@ -137,8 +137,9 @@ def booking_proposal(payout, items=None) -> dict:
         'lines': [
             {'account': cfg['bank_account'], 'side': 'DR', 'amount': payout.bank_credit_amount,
              'text': payout.sumup_reference or 'SumUp Gutschrift', 'tag': tags['bank']},
+            # bewusst ohne '(PID…)': das Kontoblatt-Muster markiert nur die Umsatzbuchung
             {'account': cfg['clearing_account'], 'side': 'CR', 'amount': payout.bank_credit_amount,
-             'text': f"SumUp Gutschrift {payout.bank_credit_date:%d.%m.%Y} ({ref})",
+             'text': f"SumUp Gutschrift {payout.bank_credit_date:%d.%m.%Y} {ref}",
              'tag': tags['clearing']},
         ],
     }

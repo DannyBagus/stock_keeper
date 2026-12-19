@@ -109,3 +109,36 @@ Entscheid Daniel: Logout **komplett** (inkl. Authentik), Login-Seite **nur SSO-B
 - [x] PDF: net_delta-Prüfung + Hinweis auf Teilrückerstattungen
 - [x] Payout 9 neu abgleichen (Live-Daten korrigieren)
 - [x] Container neu starten, Commit + Push, Analyse-Mail an admin@mileja.ch
+
+---
+
+# KLARA: Bankgutschrift (1020/1101) automatisch abgleichen (Plan 2026-12-19)
+
+## Befund (API-Probe 19.12.2026, nur lesend bzw. gegen nicht existierende Txn-ID)
+- Fix vorab: `POST /bookings` verlangt neu `bookingStatus` (BOOKED|PLANNED) → ergänzt, #23 als Buchung 25761 gebucht.
+- `GET /bank-transactions` → Liste der **offenen** (nicht abgeglichenen) Bankbewegungen
+  (id, bookingDate, direction, amount, counterpartyName, remittanceText, additionalInfo, endToEndId).
+  Datumsfilter wird ignoriert. SumUp #23: Txn **12933**, CREDIT 2456.64, „SUMUP PID1904931 PAYOUT 031226".
+- `POST /bank-transactions/{id}/reconciliation` mit `{"mode":"BOOKING","booking":{"lines":[{accountCode, amount, …}]}}`
+  (1–50 Zeilen, accountCode + amount > 0 Pflicht). Erzeugt Gegenbuchung + Abgleich in einem Schritt.
+  Antwortformat und ob `description`/`tags` übernommen werden: erst beim ersten echten Aufruf sichtbar.
+
+## Plan
+- [x] `klara.py`: `open_bank_transactions()`, `find_payout_bank_transaction(payout)` (CREDIT, Betrag exakt,
+      PID-Marker in remittanceText/additionalInfo; genau 1 Treffer, sonst Fehler), `reconcile_bank_transaction()`
+      (mode BOOKING, 1 Zeile 1101 = bank_credit_amount, Text „SumUp Gutschrift … (PIDxxx)", Tag „SumUp").
+- [x] Modell: `klara_bank_booking_id` (+ `klara_bank_reconciled_at`) → Migration 0006 (additiv).
+- [x] `services.post_to_klara`: nach Umsatzbuchung automatisch Bankabgleich; Fehler dort lässt Umsatzbuchung stehen
+      und meldet „Bankabgleich offen" (kein Rollback nötig).
+- [x] Neue Funktion/Action `reconcile_bank_in_klara(payout)` für bereits gebuchte Abgleiche (z. B. #23):
+      eigener Button auf der Freigabe-Seite. Idempotent: Txn nicht mehr offen → als „bereits abgeglichen" melden.
+- [x] Template: Hinweis „Noch von Hand: Bankabgleich" nur noch, wenn nicht automatisch erledigt.
+- [x] Tests (Mock-Client) für Matching (0/1/n Treffer) und Payload.
+- [x] Erster echter Lauf: #23 per Button (Daniel klickt, ich schaue Logs + KLARA mit).
+
+## Review (2026-12-19)
+- Umgesetzt wie geplant; Bankabgleich läuft im View nach der Umsatzbuchung (gleicher Klick), Service bleibt getrennt.
+- KLARA-Payload Abgleich: Zeilen brauchen zusätzlich `bookingTypeCode: GENERAL_LEDGER`.
+- Antwort von `/reconciliation` enthält keine Buchungs-ID → Fallback: Kontoblatt 1101 (Haben, Gutschriftstag, PID).
+- Erster echter Lauf #23: Bankbewegung 12933 → KLARA-Buchung 25762; Saldo 1101 = 0.00. Migration 0006 in prod.
+- Tests: 25 grün (SQLite in-memory; Prod-DB-User darf keine Test-DB anlegen).

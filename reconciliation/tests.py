@@ -334,19 +334,30 @@ class KlaraPostingTests(TestCase):
         ReconciliationItem.objects.bulk_create(run_matching(self.payout, ledger, {'A'}))
         self.url = f'/reconciliation/{self.payout.pk}/klara/'
 
-    def fake_klara(self, existing=()):
-        posted = []
+    BANK_TX = {'id': 12933, 'direction': 'CREDIT', 'amount': 98.50,
+               'remittanceText': 'SUMUP PID1871758 PAYOUT 041126'}
+
+    def fake_klara(self, existing=(), bank_txs=None):
+        posted, reconciled = [], []
+        open_txs = [self.BANK_TX] if bank_txs is None else list(bank_txs)
 
         def request(method, url, **kw):
             resp = mock.Mock(status_code=200, content=b'x')
-            if method == 'GET':
+            if method == 'GET' and url.endswith('/bank-transactions'):
+                resp.json.return_value = list(open_txs)
+            elif method == 'GET':
                 resp.json.return_value = {'lines': [
                     {'bookingId': i, 'description': 'SumUp Abrechnung 10/2026 (PID1871758) – x'}
                     for i in existing]}
+            elif url.endswith('/reconciliation'):
+                reconciled.append((url.rsplit('/', 2)[-2], kw['json']))
+                open_txs.clear()
+                resp.json.return_value = {'bookingId': 777}
             else:
                 posted.append(kw['json'])
                 resp.json.return_value = {'booking': {'id': 900 + len(posted)}}
             return resp
+        request.reconciled = reconciled
         return request, posted
 
     def test_approve_posts_balanced_booking_once(self):
@@ -365,6 +376,75 @@ class KlaraPostingTests(TestCase):
         self.assertEqual(self.payout.klara_booking_ids, '901')
         self.assertEqual(self.payout.status, 'COMPLETED')
         self.assertEqual(self.payout.klara_booked_by, self.alessia)
+
+    def test_approve_also_reconciles_bank_transaction(self):
+        request, posted = self.fake_klara()
+        self.client.force_login(self.alessia)
+        with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=request):
+            self.client.post(self.url)
+            resp = self.client.post(self.url, follow=True)   # zweiter Klick: nichts mehr zu tun
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(len(request.reconciled), 1)
+        tx_id, body = request.reconciled[0]
+        self.assertEqual(tx_id, '12933')
+        self.assertEqual(body['mode'], 'BOOKING')
+        self.assertEqual([(l['accountCode'], l['amount']) for l in body['booking']['lines']], [(1101, 98.5)])
+        self.assertNotIn('(PID1871758)', body['booking']['lines'][0]['description'])
+        self.assertEqual(body['booking']['lines'][0]['bookingTypeCode'], 'GENERAL_LEDGER')
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.klara_bank_booking_id, '777')
+        self.assertIsNotNone(self.payout.klara_bank_reconciled_at)
+        self.assertNotContains(resp, 'Bankgutschrift in KLARA abgleichen</button>')
+
+    def test_bank_booking_id_from_statement_when_response_has_none(self):
+        SumUpPayout.objects.filter(pk=self.payout.pk).update(klara_booking_ids='25761')
+        request, posted = self.fake_klara()
+
+        def wrapped(method, url, **kw):
+            resp = request(method, url, **kw)
+            if url.endswith('/reconciliation'):
+                resp.json.return_value = {}
+            elif url.endswith('/statement'):
+                resp.json.return_value = {'lines': [{
+                    'bookingId': 25762, 'creditAmount': 98.50,
+                    'description': 'SumUp Gutschrift 04.11.2026 PID1871758'}]}
+            return resp
+        self.client.force_login(self.alessia)
+        with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=wrapped):
+            self.client.post(self.url)
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.klara_bank_booking_id, '25762')
+
+    def test_bank_step_for_already_booked_payout(self):
+        SumUpPayout.objects.filter(pk=self.payout.pk).update(klara_booking_ids='25761')
+        request, posted = self.fake_klara()
+        self.client.force_login(self.alessia)
+        with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=request):
+            self.assertContains(self.client.get(self.url), 'Bankgutschrift in KLARA abgleichen</button>')
+            self.client.post(self.url)
+        self.assertEqual(posted, [])
+        self.assertEqual(len(request.reconciled), 1)
+
+    def test_bank_step_without_matching_transaction_keeps_revenue_booking(self):
+        other = {**self.BANK_TX, 'amount': 98.55}           # Betrag weicht ab → kein Treffer
+        request, posted = self.fake_klara(bank_txs=[other])
+        self.client.force_login(self.alessia)
+        with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=request):
+            resp = self.client.post(self.url, follow=True)
+        self.assertContains(resp, 'Bankabgleich nicht erledigt')
+        self.assertEqual(request.reconciled, [])
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.klara_booking_ids, '901')
+        self.assertEqual(self.payout.klara_bank_booking_id, '')
+
+    def test_ambiguous_bank_transactions_are_not_reconciled(self):
+        SumUpPayout.objects.filter(pk=self.payout.pk).update(klara_booking_ids='25761')
+        request, posted = self.fake_klara(bank_txs=[self.BANK_TX, {**self.BANK_TX, 'id': 12934}])
+        self.client.force_login(self.alessia)
+        with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=request):
+            resp = self.client.post(self.url, follow=True)
+        self.assertContains(resp, 'Mehrere offene Bankbewegungen')
+        self.assertEqual(request.reconciled, [])
 
     def test_existing_klara_booking_blocks_posting(self):
         request, posted = self.fake_klara(existing=[25130])
@@ -400,7 +480,7 @@ class KlaraPostingTests(TestCase):
         self.client.force_login(self.alessia)
         with self.settings(KLARA_API_KEY='k'), mock.patch('requests.Session.request', side_effect=failing):
             resp = self.client.post(self.url, follow=True)
-        self.assertContains(resp, 'bookingDate is required')
+        self.assertContains(resp, 'bookingDate is required', count=1)   # Meldung nur einmal (Jazzmin)
         self.payout.refresh_from_db()
         self.assertEqual(self.payout.klara_booking_ids, '')
         self.assertEqual(self.payout.status, 'IN_REVIEW')

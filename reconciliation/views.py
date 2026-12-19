@@ -20,7 +20,7 @@ from .matching import detect_channel
 from .pdf import generate_voucher_pdf
 from .services import (
     KlaraPostingError, ReconciliationError, can_post_to_klara, create_reconciliation,
-    list_sumup_payouts, post_to_klara,
+    list_sumup_payouts, post_to_klara, reconcile_bank_in_klara,
 )
 
 logger = logging.getLogger(__name__)
@@ -372,15 +372,24 @@ def klara_approve(request, pk):
         if not can_post:
             messages.error(request, "Dir fehlt die Berechtigung «SumUp-Abgleich in KLARA buchen».")
         else:
-            try:
-                ids = post_to_klara(payout.pk, request.user)
-                messages.success(
-                    request,
-                    f"In KLARA gebucht (Buchung {', '.join(map(str, ids))}). "
-                    f"Jetzt noch im KLARA-Bankabgleich die Gutschrift vom "
-                    f"{payout.bank_credit_date:%d.%m.%Y} auf Konto 1101 zuordnen und das PDF anhängen.")
-            except KlaraPostingError as e:
-                messages.error(request, f"Nicht gebucht: {e}")
+            booked_now = False
+            if not payout.is_booked_in_klara:
+                try:
+                    ids = post_to_klara(payout.pk, request.user)
+                    booked_now = True
+                    messages.success(request, f"In KLARA gebucht (Buchung {', '.join(map(str, ids))}).")
+                except KlaraPostingError as e:
+                    messages.error(request, f"Nicht gebucht: {e}")
+            if booked_now or payout.is_booked_in_klara:
+                try:
+                    bank_id = reconcile_bank_in_klara(payout.pk, request.user)
+                    messages.success(
+                        request,
+                        f"Bankgutschrift vom {payout.bank_credit_date:%d.%m.%Y} in KLARA auf 1101 "
+                        f"abgeglichen{f' (Buchung {bank_id})' if bank_id else ''}. "
+                        f"Jetzt noch das PDF an die Buchung hängen.")
+                except KlaraPostingError as e:
+                    messages.error(request, f"Bankabgleich nicht erledigt: {e}")
         return redirect('reconciliation:klara_approve', pk=payout.pk)
 
     payout.refresh_from_db()

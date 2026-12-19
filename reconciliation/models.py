@@ -45,6 +45,11 @@ class SumUpPayout(models.Model):
         help_text="Komma-getrennt; gesetzt, sobald die Umsatzbuchung in KLARA erfasst ist",
     )
     klara_booked_at = models.DateTimeField(null=True, blank=True)
+    klara_bank_booking_id = models.CharField(
+        max_length=50, blank=True, verbose_name="KLARA-Bankabgleich (Buchungs-ID)",
+        help_text="Gesetzt, sobald die Bankgutschrift in KLARA auf 1101 abgeglichen ist",
+    )
+    klara_bank_reconciled_at = models.DateTimeField(null=True, blank=True)
     klara_booked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='+',
@@ -94,6 +99,10 @@ class SumUpPayout(models.Model):
     @property
     def is_booked_in_klara(self) -> bool:
         return bool(self.klara_booking_ids) and self.klara_booking_ids != 'IN_ARBEIT'
+
+    @property
+    def is_bank_reconciled_in_klara(self) -> bool:
+        return bool(self.klara_bank_booking_id) and self.klara_bank_booking_id != 'IN_ARBEIT'
 
     @property
     def delta(self):
