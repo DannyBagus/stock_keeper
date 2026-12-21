@@ -161,6 +161,16 @@ class Sale(models.Model):
     invoice_sent_at = models.DateTimeField(null=True, blank=True)
     invoice_last_error = models.TextField(blank=True, default='')
 
+    # Zahlungseingang (nur payment_method=INVOICE). Gesetzt vom Bankabgleich im API-Repo
+    # über /api/invoices/<id>/mark-paid oder einmalig von backfill_invoice_payments.
+    paid_on = models.DateField(null=True, blank=True, verbose_name='Bezahlt am')
+    paid_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+                                      verbose_name='Bezahlter Betrag')
+    payment_reference = models.CharField(
+        max_length=200, blank=True, default='', verbose_name='Zahlungsbeleg',
+        help_text='Herkunft der Zahlung, z. B. klara-bank-tx:13053 oder klara-booking:25672',
+    )
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -176,6 +186,15 @@ class Sale(models.Model):
 
     def __str__(self):
         return f"Sale-{self.id} | {self.date.date()}"
+
+    @property
+    def invoice_payment_state(self) -> str:
+        """'na' (keine Rechnung), 'refunded', 'paid' oder 'open'."""
+        if self.payment_method != self.PaymentMethod.INVOICE:
+            return 'na'
+        if self.status == self.Status.REFUNDED:
+            return 'refunded'
+        return 'paid' if self.paid_on else 'open'
 
     def customer_data_dict(self):
         """Liefert das von send_invoice_email/generate_invoice_pdf erwartete Dict-Format."""

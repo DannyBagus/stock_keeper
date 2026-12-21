@@ -39,6 +39,7 @@ from django.views.decorators.http import require_GET, require_POST
 from core.models import Product
 
 from . import utils
+from .invoice_reference import format_reference, scor_reference
 from .models import Sale, SaleItem
 
 logger = logging.getLogger(__name__)
@@ -272,7 +273,7 @@ def invoices(request):
         sale.save()
 
     customer_data = sale.customer_data_dict()
-    qr_reference = f"Rechnung {sale.id}"  # ref type NON (unstructured)
+    qr_reference = format_reference(scor_reference(sale.id))  # SCOR (commerce/invoice_reference.py)
     pdf_bytes = utils.generate_invoice_pdf(sale, customer_data)
 
     return JsonResponse({

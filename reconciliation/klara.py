@@ -97,6 +97,24 @@ class KlaraClient:
         return int(booking_id)
 
 
+    def get_booking(self, booking_id: int) -> dict:
+        return self._request('GET', f"/bookings/{int(booking_id)}")
+
+    def search_bookings(self, search_key: str, date_from, amount=None,
+                        page_size: int = 100, max_pages: int = 100) -> list[dict]:
+        """Buchungsjournal-Suche (nur Kopf: id, bookingDate, title, totalAmount), neueste zuerst."""
+        out = []
+        params = {'search-key': search_key, 'booking-date-from': date_from.isoformat(), 'limit': page_size}
+        if amount is not None:
+            params.update({'amount-from': str(amount), 'amount-to': str(amount)})
+        for page in range(max_pages):
+            data = self._request('GET', '/bookings', params={**params, 'offset': page * page_size})
+            batch = data if isinstance(data, list) else []
+            out.extend(batch)
+            if len(batch) < page_size:
+                return out
+        raise KlaraError(f"Mehr als {max_pages * page_size} Buchungen für '{search_key}' – Notbremse")
+
     def open_bank_transactions(self) -> list[dict]:
         """Offene Bankbewegungen (KLARA liefert nur noch nicht abgeglichene)."""
         data = self._request('GET', '/bank-transactions')

@@ -9,6 +9,8 @@ from datetime import date
 from decimal import Decimal 
 
 import segno
+
+from .invoice_reference import format_reference, scor_reference
 # WICHTIG: EmailMultiAlternatives für Text+HTML Versand (bessere Zustellbarkeit bei Providern wie Bluewin)
 from django.core.mail import EmailMultiAlternatives
 from django.utils.html import strip_tags
@@ -192,11 +194,11 @@ def format_swiss_qr_content(sale, customer_data):
     ])
 
     # 6. Reference
-    # Wir nutzen "NON" (Non-structured), da wir keine QRR-Referenz (mit spezieller ID) haben.
-    # Bei 'NON' bleibt die Referenzzeile leer, die Info kommt in "Unstructured Message".
+    # Gläubigerreferenz (SCOR, ISO 11649) mit Sale-ID, damit der Bankabgleich die
+    # Zahlung eindeutig dieser Rechnung zuordnet (commerce/invoice_reference.py).
     data.extend([
-        "NON", # Ref Type
-        ""     # Reference
+        "SCOR",
+        scor_reference(sale.id),
     ])
 
     # 7. Unstructured Message
@@ -238,6 +240,7 @@ def generate_invoice_pdf(sale, customer_data, qr_svg=None):
         'sale': sale,
         'customer': customer_data,
         'qr_code_svg': qr_svg,
+        'qr_reference': format_reference(scor_reference(sale.id)),
         'STATIC_ROOT': settings.STATIC_ROOT,
         'items': sale.items.all(), # Items explizit übergeben für Template
         'total_cost_net': sale.total_amount_net,

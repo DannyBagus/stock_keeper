@@ -4,7 +4,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve # WICHTIG: Importieren
 from core import views as core_views
-from commerce import webshop_api
+from commerce import invoice_payments, webshop_api
 
 urlpatterns = [
     path('', core_views.dashboard_view, name='home'),
@@ -21,6 +21,10 @@ urlpatterns = [
     path('api/webshop/stock', webshop_api.stock, name='webshop_stock'),
     path('api/webshop/sales', webshop_api.sales, name='webshop_sales'),
     path('api/webshop/invoices', webshop_api.invoices, name='webshop_invoices'),
+
+    # --- Zahlungsstatus Rechnungen für den Bankabgleich (token-auth, commerce/invoice_payments.py) ---
+    path('api/invoices/<int:sale_id>', invoice_payments.invoice_detail, name='invoice_detail'),
+    path('api/invoices/<int:sale_id>/mark-paid', invoice_payments.invoice_mark_paid, name='invoice_mark_paid'),
 ]
 
 # --- MEDIEN DATEIEN IN PROD ---

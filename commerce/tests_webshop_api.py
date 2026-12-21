@@ -165,7 +165,7 @@ class WebshopApiTests(TestCase):
                                 content_type='application/json', **AUTH)
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
-        self.assertTrue(body['qr_reference'].startswith('Rechnung '))
+        self.assertTrue(body['qr_reference'].startswith('RF'))
         import base64
         self.assertEqual(base64.b64decode(body['pdf_base64']), b'%PDF-FAKE')
         self.assertTrue(mocked.called)

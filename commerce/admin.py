@@ -129,13 +129,30 @@ class PurchaseOrderAdmin(admin.ModelAdmin):
 
 # --- Sale Admin ---
 
+class InvoicePaymentFilter(admin.SimpleListFilter):
+    """Rechnungen nach Zahlungseingang (paid_on, gesetzt vom Bankabgleich)."""
+    title = 'Rechnung bezahlt'
+    parameter_name = 'rechnung_bezahlt'
+
+    def lookups(self, request, model_admin):
+        return (('open', 'Offen'), ('paid', 'Bezahlt'))
+
+    def queryset(self, request, queryset):
+        invoices = queryset.filter(payment_method=Sale.PaymentMethod.INVOICE)
+        if self.value() == 'open':
+            return invoices.filter(paid_on__isnull=True).exclude(status=Sale.Status.REFUNDED)
+        if self.value() == 'paid':
+            return invoices.filter(paid_on__isnull=False)
+        return queryset
+
+
 @admin.register(Sale)
 class SaleAdmin(admin.ModelAdmin):
     actions = ['action_generate_receipt', 'action_refund_sale']
     change_form_template = 'admin/commerce/sale/change_form.html'
 
-    list_display = ('id', 'date', 'total_amount_gross', 'payment_method', 'channel', 'status', 'invoice_status', 'customer_email', 'created_by', 'transaction_id')
-    list_filter = (SuspectedDuplicateFilter, 'date', 'payment_method', 'channel', 'status', 'invoice_status', 'created_by')
+    list_display = ('id', 'date', 'total_amount_gross', 'payment_method', 'channel', 'status', 'invoice_status', 'invoice_payment', 'customer_email', 'created_by', 'transaction_id')
+    list_filter = (SuspectedDuplicateFilter, InvoicePaymentFilter, 'date', 'payment_method', 'channel', 'status', 'invoice_status', 'created_by')
     search_fields = ('transaction_id', 'idempotency_key', 'id', 'customer_email', 'customer_last_name')
     inlines = [SaleItemInline]
     readonly_fields = (
@@ -158,7 +175,17 @@ class SaleAdmin(admin.ModelAdmin):
         ('Rechnungs-Versand', {
             'fields': ('invoice_status', 'invoice_sent_at', 'invoice_last_error'),
         }),
+        ('Zahlungseingang', {
+            'fields': ('paid_on', 'paid_amount', 'payment_reference'),
+            'description': 'Setzt der Bankabgleich automatisch, sobald die Zahlung in KLARA eingeht. '
+                           'Von Hand nur bei Barzahlung o. ä. ausfüllen.',
+        }),
     )
+
+    @admin.display(description='Zahlung')
+    def invoice_payment(self, obj):
+        return {'open': 'offen', 'paid': f'bezahlt {obj.paid_on:%d.%m.%Y}' if obj.paid_on else 'bezahlt',
+                'refunded': 'storniert', 'na': '–'}[obj.invoice_payment_state]
     
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
