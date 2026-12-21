@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+</head>
+<body style="font-family: Arial, sans-serif; font-size: 14px; color: #333;">
+
+    <p>Sehr geehrte(r) {{ customer.first_name }} {{ customer.last_name }},</p>
+
+    {% if reminder.level == 1 %}
+    <p>Vielleicht ist es Ihnen entgangen: Unsere Rechnung Nr. {{ sale.id }} vom {{ reminder.invoice_date }}
+       über CHF {{ sale.total_amount_gross }} ist noch offen.</p>
+    {% elif reminder.level == 2 %}
+    <p>Leider haben wir für unsere Rechnung Nr. {{ sale.id }} vom {{ reminder.invoice_date }}
+       über CHF {{ sale.total_amount_gross }} trotz unserer ersten Zahlungserinnerung noch keine Zahlung erhalten.</p>
+    {% else %}
+    <p>Dies ist unsere dritte und letzte Zahlungserinnerung zur Rechnung Nr. {{ sale.id }}
+       vom {{ reminder.invoice_date }} über CHF {{ sale.total_amount_gross }}.</p>
+    {% endif %}
+
+    <p>Wir bitten Sie, den Betrag innert {{ reminder.pay_within_days }} Tagen zu überweisen. Den Einzahlungsschein
+       finden Sie in der beiliegenden {{ reminder.label }} (PDF).</p>
+
+    <p>Falls Sie die Zahlung in den letzten Tagen bereits ausgeführt haben, betrachten Sie dieses Schreiben bitte
+       als gegenstandslos. Für Rückfragen stehen wir Ihnen gerne zur Verfügung.</p>
+
+    <br>
+    <p>Freundliche Grüsse,<br>
+    Ihr Mileja Team</p>
+
+    <hr style="border:0; border-top:1px solid #eee; margin: 20px 0;">
+    <p style="font-size: 12px; color: #888;">
+        Mileja GmbH<br>
+        info@mileja.ch<br>
+        www.mileja.ch
+    </p>
+
+</body>
+</html>

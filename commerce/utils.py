@@ -227,10 +227,9 @@ def generate_qr_code_svg(qr_data):
     buff.seek(0)
     return buff.read().decode('utf-8')
 
-def generate_invoice_pdf(sale, customer_data, qr_svg=None):
-    """
-    Generiert das PDF basierend auf dem HTML-Template.
-    """
+def invoice_pdf_html(sale, customer_data, qr_svg=None, reminder=None):
+    """HTML der Rechnung. Mit ``reminder`` (invoice_reminders.reminder_context) wird daraus
+    eine Zahlungserinnerung: gleiche Vorlage und gleicher QR-Zahlteil, anderer Titel und Text."""
     # Wenn kein SVG übergeben wurde, generieren wir eines
     if not qr_svg:
         payload = format_swiss_qr_content(sale, customer_data)
@@ -250,69 +249,52 @@ def generate_invoice_pdf(sale, customer_data, qr_svg=None):
         # Annahme: Mischsteuersatz oder fix. Für Anzeige nehmen wir den häufigsten oder 8.1
         'mwst_rate_percent': '8.1', 
         'formatted_date': sale.date.strftime("%d.%m.%Y"),
-        'formatted_creator': sale.created_by.username if sale.created_by else "System"
+        'formatted_creator': sale.created_by.username if sale.created_by else "System",
+        'reminder': reminder,
     }
+    return render_to_string('commerce/invoice_pdf.html', context)
 
-    html_string = render_to_string('commerce/invoice_pdf.html', context)
-    
+
+def generate_invoice_pdf(sale, customer_data, qr_svg=None, reminder=None):
+    """
+    Generiert das PDF basierend auf dem HTML-Template (Rechnung oder Zahlungserinnerung).
+    """
+    html_string = invoice_pdf_html(sale, customer_data, qr_svg, reminder=reminder)
+
     # base_url ist wichtig für statische Dateien
     html = HTML(string=html_string, base_url=settings.BASE_DIR)
     pdf_file = html.write_pdf()
     
     return pdf_file
 
-def send_invoice_email(sale, customer_data):
+def send_sale_document(sale, customer_data, subject, mail_template, filename, reminder=None):
     """
-    Hauptfunktion: Generiert QR & PDF und sendet die E-Mail.
-    NEU: Nutzt EmailMultiAlternatives für bessere Zustellbarkeit (Text + HTML).
+    Generiert QR & PDF und sendet die E-Mail (Text + HTML, PDF im Anhang, Kopie an info@mileja.ch).
+    Gemeinsam für Rechnung und Zahlungserinnerung. Rückgabe: (ok, info).
     """
     try:
-        # 1. QR Payload generieren
-        qr_payload = format_swiss_qr_content(sale, customer_data)
-        qr_svg = generate_qr_code_svg(qr_payload)
+        qr_svg = generate_qr_code_svg(format_swiss_qr_content(sale, customer_data))
+        if reminder:
+            pdf_content = generate_invoice_pdf(sale, customer_data, qr_svg, reminder=reminder)
+        else:
+            pdf_content = generate_invoice_pdf(sale, customer_data, qr_svg)
 
-        # 2. PDF generieren
-        pdf_content = generate_invoice_pdf(sale, customer_data, qr_svg)
-
-        # 3. E-Mail Inhalte vorbereiten
-        subject = f'Rechnung #{sale.id} - Mileja GmbH'
-        
-        # Sauberer Absender Name mit Fallback
         from_email = f"Mileja GmbH <{settings.DEFAULT_FROM_EMAIL}>"
-        
-        # FIX: Leerzeichen entfernen (Trim) für maximale Sicherheit
-        recipient = customer_data['email'].strip()
-        to_email = [recipient]
+        to_email = [customer_data['email'].strip()]
         cc_email = ['info@mileja.ch']
 
-        # HTML Body rendern
-        html_content = render_to_string('commerce/invoice_mail.html', {
-            'sale': sale,
-            'customer': customer_data
+        html_content = render_to_string(mail_template, {
+            'sale': sale, 'customer': customer_data, 'reminder': reminder,
         })
-        
-        # Text Body aus HTML extrahieren (Fallback für Spam-Filter)
+        # Text-Teil aus dem HTML (Multipart erhöht die Zustellbarkeit)
         text_content = strip_tags(html_content)
 
-        # 4. E-Mail Objekt erstellen (Multipart)
-        # Dies erhöht die Zustellwahrscheinlichkeit massiv, da reine HTML-Mails oft blockiert werden
         msg = EmailMultiAlternatives(
-            subject,
-            text_content, # Plain Text version als Default
-            from_email,
-            to_email,
-            cc=cc_email,
-            headers={'X-Stock-Keeper-Sale-Id': str(sale.id)},
+            subject, text_content, from_email, to_email, cc=cc_email,
+            headers={'X-Stock-Keeper-Sale-Id': str(sale.id)},   # Bounce-Zuordnung (check_invoice_bounces)
         )
-
-        # HTML Version hinzufügen
         msg.attach_alternative(html_content, "text/html")
-
-        # 5. PDF anhängen
-        filename = f"Rechnung_{sale.id}.pdf"
         msg.attach(filename, pdf_content, 'application/pdf')
-
-        # 6. Senden
         msg.send()
         return True, "Gesendet"
 
@@ -320,3 +302,9 @@ def send_invoice_email(sale, customer_data):
         import traceback
         traceback.print_exc()
         return False, str(e)
+
+
+def send_invoice_email(sale, customer_data):
+    """Rechnung per Mail (PDF mit QR-Zahlteil)."""
+    return send_sale_document(sale, customer_data, f'Rechnung #{sale.id} - Mileja GmbH',
+                              'commerce/invoice_mail.html', f"Rechnung_{sale.id}.pdf")

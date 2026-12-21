@@ -158,7 +158,7 @@ class SaleAdmin(admin.ModelAdmin):
     readonly_fields = (
         'total_amount_net', 'total_amount_gross', 'transaction_id', 'idempotency_key',
         'created_by', 'channel', 'status',
-        'invoice_status', 'invoice_sent_at', 'invoice_last_error',
+        'invoice_status', 'invoice_sent_at', 'invoice_last_error', 'last_reminder_at',
     )
     fieldsets = (
         ('Verkauf', {
@@ -176,16 +176,20 @@ class SaleAdmin(admin.ModelAdmin):
             'fields': ('invoice_status', 'invoice_sent_at', 'invoice_last_error'),
         }),
         ('Zahlungseingang', {
-            'fields': ('paid_on', 'paid_amount', 'payment_reference'),
+            'fields': ('paid_on', 'paid_amount', 'payment_reference', 'reminder_level', 'last_reminder_at'),
             'description': 'Setzt der Bankabgleich automatisch, sobald die Zahlung in KLARA eingeht. '
-                           'Von Hand nur bei Barzahlung o. ä. ausfüllen.',
+                           'Von Hand nur bei Barzahlung o. ä. ausfüllen. Zahlungserinnerungen gehen '
+                           'automatisch nach 30/45/50 Tagen raus, solange die Rechnung offen ist.',
         }),
     )
 
     @admin.display(description='Zahlung')
     def invoice_payment(self, obj):
-        return {'open': 'offen', 'paid': f'bezahlt {obj.paid_on:%d.%m.%Y}' if obj.paid_on else 'bezahlt',
-                'refunded': 'storniert', 'na': '–'}[obj.invoice_payment_state]
+        state = obj.invoice_payment_state
+        if state == 'open':
+            return f'offen · {obj.reminder_level}. Erinnerung' if obj.reminder_level else 'offen'
+        return {'paid': f'bezahlt {obj.paid_on:%d.%m.%Y}' if obj.paid_on else 'bezahlt',
+                'refunded': 'storniert', 'na': '–'}[state]
     
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)

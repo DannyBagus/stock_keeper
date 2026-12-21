@@ -2,7 +2,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Rechnung #{{ sale.id }}</title>
+    <title>{% if reminder %}{{ reminder.label }} zu {% endif %}Rechnung #{{ sale.id }}</title>
     <style>
         /* A4 Page Setup */
         @page {
@@ -176,7 +176,7 @@
     </table>
 
     <!-- KUNDENADRESSE (Linksbündig für C5 Kuvert) -->
-    <div class="recipient-field">
+    <div class="recipient-field"{% if reminder %} style="margin-top: 3mm; height: 2cm;"{% endif %}>
         {{ customer.first_name }} {{ customer.last_name }}<br>
         {{ customer.address }}<br>
         {{ customer.zip_code }} {{ customer.city }}
@@ -184,6 +184,15 @@
 
     <!-- TRENNLINIE -->
     <hr style="color: #aa8684; background-color: #aa8684; height: 1px; border: 0; margin-bottom: 10px;">
+
+    {% if reminder %}
+    <!-- ZAHLUNGSERINNERUNG (gleiche Vorlage, commerce/invoice_reminders.py) -->
+    <div style="margin-bottom: 1mm; font-size: 9pt;">
+        <span style="font-size: 12pt; font-weight: bold; color: #aa8684;">{{ reminder.label }}</span>
+        &nbsp;vom {{ reminder.date }}<br>
+        {{ reminder.text }}
+    </div>
+    {% endif %}
 
     <!-- BELEG INFOS -->
     <table class="info-table">
@@ -194,7 +203,7 @@
             </td>
             <td width="33%">
                 <span class="info-label">Fälligkeit</span><br>
-                Zahlbar innert 30 Tagen
+                {% if reminder %}Zahlbar innert {{ reminder.pay_within_days }} Tagen{% else %}Zahlbar innert 30 Tagen{% endif %}
             </td>
             <td width="34%" class="text-right">
                 <span class="info-label">Rechnungs-Nr.</span><br>
@@ -204,7 +213,7 @@
     </table>
 
     <!-- ARTIKEL TABELLE -->
-    <table class="items-table">
+    <table class="items-table"{% if reminder %} style="margin-top: 4mm;"{% endif %}>
         <thead>
             <tr>
                 <th width="5%">Pos.</th> 

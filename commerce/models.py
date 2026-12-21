@@ -170,6 +170,10 @@ class Sale(models.Model):
         max_length=200, blank=True, default='', verbose_name='Zahlungsbeleg',
         help_text='Herkunft der Zahlung, z. B. klara-bank-tx:13053 oder klara-booking:25672',
     )
+    # Zahlungserinnerungen (commerce/invoice_reminders.py, Cron send_invoice_reminders)
+    reminder_level = models.PositiveSmallIntegerField(default=0, verbose_name='Erinnerungsstufe',
+                                                      help_text='Anzahl versandter Zahlungserinnerungen (max. 3)')
+    last_reminder_at = models.DateTimeField(null=True, blank=True, verbose_name='Letzte Erinnerung')
 
     class Meta:
         constraints = [
