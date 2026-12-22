@@ -283,7 +283,12 @@ class BackfillCommandTests(TestCase):
         self.bookings = [booking(25700, f'GUTSCHRIFT AUFTRAGGEBER: VIVIANE SPRECHER MITTEILUNGEN: '
                                         f'RECHNUNG {self.sale.id}', 130.0)]
         self.details = {}
-        self.by_name = {}
+        self.by_name = {}   # Suche mit Suchbegriff (exakt wie KLARA: kein Umlaut-Abgleich)
+
+    def by_amount(self, amount):
+        # Suche ohne Suchbegriff, nur nach Betrag: alle Buchungen mit diesem Betrag
+        return [b for found in self.by_name.values() for b in found
+                if amount is not None and Decimal(str(b['totalAmount'])) == Decimal(str(amount))]
 
     def call(self, *args):
         from io import StringIO
@@ -293,7 +298,8 @@ class BackfillCommandTests(TestCase):
         with mock.patch('commerce.management.commands.backfill_invoice_payments.KlaraClient') as client, \
                 mock.patch('commerce.management.commands.backfill_invoice_payments.time.sleep'):
             client.return_value.search_bookings.side_effect = (
-                lambda key, since, **kw: self.bookings if key == 'RECHNUNG' else self.by_name.get(key, []))
+                lambda key, since, **kw: self.bookings if key == 'RECHNUNG'
+                else self.by_name.get(key, []) if key else self.by_amount(kw.get('amount')))
             client.return_value.get_booking.side_effect = lambda i: self.details.get(i, {})
             call_command('backfill_invoice_payments', *args, stdout=out)
         self.sale.refresh_from_db()
@@ -332,6 +338,32 @@ class BackfillCommandTests(TestCase):
         late.refresh_from_db()
         self.assertEqual(late.payment_reference, 'klara-booking:22994')
         self.assertIn('über Name + Betrag: 1', out)
+
+    def test_zweiter_durchgang_umlaute_und_abkuerzung(self):
+        # Bank schreibt ü/ö als UE/OE, Mitteilung nur „RG <Nr>“. Die KLARA-Suche mit dem
+        # Nachnamen findet nichts, deshalb nach Betrag suchen und den Namen selbst prüfen.
+        sale = invoice_sale('99.00', 'Lea', 'Grünhölzli',
+                            date=datetime.datetime(2026, 9, 1, tzinfo=datetime.timezone.utc))
+        line = lambda acc, side, tags: {'accountCode': acc, 'side': side, 'tags': tags}
+        title = (f'GUTSCHRIFT AUFTRAGGEBER: LEA GRUENHOELZLI MUSTERWEG 1 CH 4000 BASEL '
+                 f'MITTEILUNGEN: RG {sale.id} REFERENZEN: NOTPROVIDED RF180001')
+        self.by_name = {'LEA GRUENHOELZLI': [booking(23543, title, 99.0, '2026-09-07')],
+                        'ANDERE': [booking(23544, 'GUTSCHRIFT AUFTRAGGEBER: ANNA ANDERE', 99.0, '2026-09-08')]}
+        self.details = {23543: {'lines': [line(1020, 'DEBIT', []), line(3000, 'CREDIT', ['Erlös SupportElle'])]},
+                        23544: {'lines': [line(1020, 'DEBIT', []), line(3000, 'CREDIT', ['Erlös SupportElle'])]}}
+        self.call('--apply')
+        sale.refresh_from_db()
+        self.assertEqual(sale.payment_reference, 'klara-booking:23543')
+        self.assertEqual(sale.paid_on, datetime.date(2026, 9, 7))
+
+    def test_referenz_mit_notiz_bricht_nicht_ab(self):
+        # Rechnung 83 trug eine Notiz hinter der Buchungsnummer → ValueError, Lauf 22.12. abgebrochen.
+        noted = invoice_sale('60.00', 'Anna', 'Notiz', date=datetime.datetime(2026, 2, 1, tzinfo=datetime.timezone.utc))
+        noted.paid_on = datetime.date(2026, 2, 3)
+        noted.paid_amount = Decimal('60.00')
+        noted.payment_reference = 'klara-booking:19781 (Doppelbuchung #20186 in KLARA prüfen)'
+        noted.save()
+        self.assertIn('Eindeutig bezahlt: 1', self.call())
 
     def test_apply_traegt_ein(self):
         self.call('--apply')

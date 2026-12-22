@@ -21,6 +21,7 @@ Neue Zahlungen trägt der tägliche Bankabgleich im API-Repo ein (/api/invoices/
     docker exec stock_keeper_web python manage.py backfill_invoice_payments --apply
 """
 import datetime
+import re
 import time
 
 from django.core.management.base import BaseCommand
@@ -63,8 +64,9 @@ class Command(BaseCommand):
         matched, unclear = match_bookings(open_sales, bookings, confirm=confirm)
 
         # 2. Durchgang: Name + Betrag (Zahlung ohne Rechnungsnummer im Text)
-        used = {int(s.payment_reference.split(':', 1)[1]) for s in sales
-                if s.payment_reference.startswith('klara-booking:')}
+        # Buchungsnummer am Anfang; dahinter darf eine Notiz stehen.
+        used = {int(m.group(1)) for s in sales
+                if (m := re.match(r'klara-booking:(\d+)', s.payment_reference))}
         used |= {b['id'] for _, b in matched}
         done = {s.id for s, _ in matched} | {s.id for s, _, _ in unclear}
         by_name, not_found = [], []
@@ -75,8 +77,9 @@ class Command(BaseCommand):
                 not_found.append((sale, 'kein Name in Stock Keeper'))
                 continue
             time.sleep(0.2)
-            candidates = client.search_bookings(sale.customer_last_name.strip(), sale.date.date(),
-                                                amount=sale.total_amount_gross)
+            # Nur nach Betrag suchen, den Namen prüft match_by_name: Die KLARA-Suche vergleicht
+            # exakt, die Bank schreibt Umlaute aber als UE/U (Grünhölzli → GRUENHOELZLI).
+            candidates = client.search_bookings('', sale.date.date(), amount=sale.total_amount_gross)
             found, reason = match_by_name(sale, candidates, used, confirm)
             if found:
                 used.add(found['id'])
